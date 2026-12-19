@@ -1,4 +1,4 @@
-const CACHE = "bvn33-v1";
+const CACHE = "bvn33-v2";
 const CORE = [
   "./",
   "index.html",
@@ -33,19 +33,24 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
 
-  // 缓存优先（含 66MB 的 bvn33_game.swf：首次在线加载时顺带缓存，之后离线可玩）
+  // 页面导航：网络优先，失败才回落缓存的 index.html
+  if (e.request.mode === "navigate") {
+    e.respondWith(fetch(e.request).catch(() => caches.match("index.html")));
+    return;
+  }
+
+  // 其他资源（含 66MB 的 SWF）：缓存优先；未命中走网络。
+  // 关键：失败时绝不能拿 index.html 充数（Safari 上会把 HTML 当 SWF → "Not a valid swf"）
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then((hit) => {
       if (hit) return hit;
-      return fetch(e.request)
-        .then((resp) => {
-          if (resp && resp.ok && url.pathname.endsWith(".swf")) {
-            const copy = resp.clone();
-            caches.open(CACHE).then((c) => c.put(e.request, copy));
-          }
-          return resp;
-        })
-        .catch(() => caches.match("index.html"));
+      return fetch(e.request).then((resp) => {
+        if (resp && resp.ok && url.pathname.endsWith(".swf")) {
+          const copy = resp.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+        }
+        return resp;
+      });
     })
   );
 });

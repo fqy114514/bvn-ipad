@@ -125,7 +125,7 @@ window.addEventListener("DOMContentLoaded", function () {
       navigator.serviceWorker.register("sw.js")
         .then(() => navigator.serviceWorker.ready)
         .then(() => {
-          if (window.caches) caches.open("bvn33-v1").then((c) => c.add("swf/bvn33_game.swf")).catch(() => {});
+          if (window.caches) caches.open("bvn33-v2").then((c) => c.add("swf/bvn33_game.swf")).catch(() => {});
         })
         .catch((e) => console.warn("SW register failed", e));
     });
