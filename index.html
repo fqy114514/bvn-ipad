@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>死神VS火影 3.3</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:;">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #game { position: fixed; inset: 0; }
+  ruffle-player { width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 8px; top: 8px; z-index: 10; color: #0f0; font: 12px/1.4 monospace;
+         background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 4px; display: none; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud"></div>
+<script src="ruffle/ruffle.js"></script>
+<script src="gamepad.js"></script>
+<script>
+(function () {
+var TEL = /^(localhost$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname) || location.search.indexOf("tel=1") >= 0;
+var T0 = performance.now();
+function now() { return Math.round(performance.now() - T0); }
+function post(o) {
+  if (!TEL) return;
+  try {
+    o.page = "game";
+    fetch("/log", { method: "POST", body: JSON.stringify(o) }).catch(function () {});
+  } catch (e) {}
+}
+// console 镜像（抓 Ruffle 的关键日志）
+["log", "warn", "error"].forEach(function (k) {
+  var orig = console[k];
+  console[k] = function () {
+    try {
+      var s = Array.prototype.map.call(arguments, function (a) { return String(a); }).join(" ").slice(0, 400);
+      if (/Ruffle|Loading SWF|destroyed|ERROR|Error|unhandled|WebGL|GPU|wasm|WASM/i.test(s) && s !== window.__lastCon) {
+        window.__lastCon = s;
+        post({ con: k, msg: s, t: now() });
+      }
+    } catch (e) {}
+    return orig.apply(console, arguments);
+  };
+});
+window.addEventListener("error", function (e) { post({ err: String(e.message || e.error || "").slice(0, 300), t: now() }); });
+window.addEventListener("unhandledrejection", function (e) { post({ rej: String(e.reason || "").slice(0, 300), t: now() }); });
+
+window.RufflePlayer = window.RufflePlayer || {};
+window.RufflePlayer.config = {
+  publicPath: "ruffle/",
+  autoplay: "on",
+  unmuteOverlay: "hidden",
+  splashScreen: false,
+  letterbox: "on",
+  scale: "showAll",
+  quality: "high",
+  openUrlMode: "deny",
+  allowScriptAccess: true,
+  warnOnUnsupportedContent: false,
+  showSwfDownload: false,
+};
+// 4399 green 库会读 <object>/<embed> 参数，读不到就 reload 并替换元素（把 Ruffle 实例干掉）。
+// 把 ruffle-player 伪装成 EMBED；reload 之后 clone 出来的新元素也要重新伪装。
+function spoof(el) {
+  try {
+    el.setAttribute("allowScriptAccess", "always");
+    el.setAttribute("allowNetworking", "all");
+    el.setAttribute("allowFullScreen", "true");
+    if (el.nodeName !== "EMBED") Object.defineProperty(el, "nodeName", { value: "EMBED", configurable: true });
+  } catch (e) {}
+}
+setInterval(function () {
+  document.querySelectorAll("ruffle-player").forEach(spoof);
+}, 250);
+
+window.addEventListener("DOMContentLoaded", function () {
+  var ruffle = window.RufflePlayer.newest();
+  var player = ruffle.createPlayer();
+  player.id = "ruffle";
+  spoof(player);
+  document.getElementById("game").appendChild(player);
+  window.__player = player;
+  player.addEventListener("loadedmetadata", function () { post({ ev: "loadedmetadata", t: now() }); });
+  player.addEventListener("loadeddata", function () { post({ ev: "loadeddata", t: now() }); });
+  var params = new URLSearchParams(location.search);
+  var swf = params.get("swf") || "swf/bvn33_game.swf";
+  player.load({ url: swf });
+  window.__loadedSwf = swf;
+  var hud = document.getElementById("hud");
+  if (params.get("hud")) hud.style.display = "block";
+
+  // 心跳 / 状态变化遥测
+  var lastKey = "", lastBeat = 0;
+  setInterval(function () {
+    var p = document.querySelector("ruffle-player");
+    var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    var pad = Array.prototype.filter.call(pads, Boolean)[0];
+    var rs = p ? p.readyState : -1;
+    var meta = p && p.metadata ? [p.metadata.width, p.metadata.height, p.metadata.isActionScript3] : null;
+    var held = window.__bvnHeld ? Array.from(window.__bvnHeld).join("") : "";
+    var key = rs + "|" + (meta ? meta.join("x") : "-") + "|" + (pad ? pad.id : "-") + "|" + held;
+    var t = now();
+    if (key !== lastKey || t - lastBeat > 10000) {
+      lastKey = key; lastBeat = t;
+      post({ hb: 1, t: t, rs: rs, meta: meta, pad: pad ? pad.id : null, held: held, sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), vis: document.visibilityState, swf: swf, vw: innerWidth + "x" + innerHeight });
+    }
+    if (hud.style.display === "block") {
+      hud.textContent = "t=" + Math.round(t / 1000) + "s rs=" + rs + " meta=" + (meta ? meta.join("x") : "none") + " pad=" + (pad ? "1" : "0") + " held=" + held;
+    }
+  }, 1000);
+});
+})();
+</script>
+<script>
+  // PWA：离线缓存（需 HTTPS 或 localhost）
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js")
+        .then(() => navigator.serviceWorker.ready)
+        .then(() => {
+          if (window.caches) caches.open("bvn33-v1").then((c) => c.add("swf/bvn33_game.swf")).catch(() => {});
+        })
+        .catch((e) => console.warn("SW register failed", e));
+    });
+  }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+</script>
+</body>
+</html>
